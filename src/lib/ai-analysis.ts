@@ -1,5 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk'
-import type { FormState, FinancialDataRow, AIAnalysisResult, AnalysisItem, KPISuggestion } from '@/types/aop'
+import type { FormState, FinancialDataRow, AIAnalysisResult, AnalysisItem, KPISuggestion, AOPTemplateData, ValidationScores } from '@/types/aop'
 import { buildDynamicPrompt } from './prompt-builder'
 
 const client = new Anthropic({
@@ -16,6 +16,8 @@ export interface AnalysisRequest {
   budgetData: FinancialDataRow[]
   aopFormData: Partial<FormState>
   supportingDocs?: string[]
+  aopTemplateData?: AOPTemplateData
+  validationScores?: ValidationScores
 }
 
 export interface AnalysisResult {
@@ -776,4 +778,79 @@ function validateAnalysisResponse(result: AnalysisResult, request: AnalysisReque
   }
   
   return result
+}
+
+// Helper function to build AOP financial data section for prompts
+export function buildAOPFinancialDataSection(aopTemplateData?: AOPTemplateData, validationScores?: ValidationScores): string {
+  if (!aopTemplateData) {
+    return 'No AOP template data provided'
+  }
+
+  let section = `═══════════════════════════════════════════════════════════════
+AOP TEMPLATE FINANCIAL DATA
+═══════════════════════════════════════════════════════════════
+
+File: ${aopTemplateData.fileName}
+Uploaded: ${aopTemplateData.uploadedAt}
+Total Rows: ${aopTemplateData.totalRows}
+
+`
+
+  // Add each table's data
+  const tables = [
+    { name: 'Current Year Actuals', data: aopTemplateData.currentYearActuals },
+    { name: 'Current Year Budget', data: aopTemplateData.currentYearBudget },
+    { name: 'Prior Year Actuals', data: aopTemplateData.priorYearActuals },
+    { name: 'Prior Year Budget', data: aopTemplateData.priorYearBudget }
+  ]
+
+  tables.forEach(table => {
+    section += `${table.name}:\n`
+    section += `  Rows: ${table.data.totalRows}\n`
+    section += `  Has Data: ${table.data.hasData ? 'Yes' : 'No'}\n`
+    
+    if (table.data.hasData && table.data.data.length > 0) {
+      section += `  Sample Data (first 3 rows):\n`
+      table.data.data.slice(0, 3).forEach((row, idx) => {
+        section += `    ${idx + 1}. ${row.accountName} (${row.accountCode})\n`
+        section += `       Current Year Actuals: $${row.currentYearActuals.toLocaleString()}\n`
+        section += `       Current Year Budget: $${row.currentYearBudget.toLocaleString()}\n`
+        section += `       Prior Year Actuals: $${row.priorYearActuals.toLocaleString()}\n`
+        section += `       Prior Year Budget: $${row.priorYearBudget.toLocaleString()}\n`
+        if (row.variance !== undefined) {
+          section += `       Variance: ${row.variance.toFixed(2)}%\n`
+        }
+        if (row.yoyChange !== undefined) {
+          section += `       YoY Change: ${row.yoyChange.toFixed(2)}%\n`
+        }
+        section += `\n`
+      })
+    }
+    section += `\n`
+  })
+
+  // Add validation scores if available
+  if (validationScores) {
+    section += `═══════════════════════════════════════════════════════════════
+VALIDATION SCORES
+═══════════════════════════════════════════════════════════════
+
+Budget Accuracy: ${validationScores.budgetAccuracy}/100
+Credibility: ${validationScores.credibility}/100
+Feasibility: ${validationScores.feasibility}/100
+Overall Score: ${validationScores.overallScore}/100
+
+Warnings (${validationScores.warnings.length}):
+${validationScores.warnings.map(w => `  • ${w.message}`).join('\n')}
+
+Errors (${validationScores.errors.length}):
+${validationScores.errors.map(e => `  • ${e.message}`).join('\n')}
+
+Recommendations (${validationScores.recommendations.length}):
+${validationScores.recommendations.map(r => `  • ${r}`).join('\n')}
+
+`
+  }
+
+  return section
 }

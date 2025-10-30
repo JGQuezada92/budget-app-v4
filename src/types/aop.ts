@@ -195,7 +195,7 @@ export interface AICostBenefitAnalysis {
 }
 
 // ============================================
-// SECTION 6: FILE UPLOADS
+// SECTION 6: FILE UPLOADS & AOP TEMPLATE
 // ============================================
 
 export interface FinancialDataRow {
@@ -206,6 +206,54 @@ export interface FinancialDataRow {
   amount: number
   category?: string
   fileType?: 'historical' | 'budget' | 'forecast'
+}
+
+// AOP Template Data Types
+export interface AOPTableData {
+  tableName: string
+  data: AOPDataRow[]
+  totalRows: number
+  hasData: boolean
+}
+
+export interface AOPDataRow {
+  id: string
+  accountCode: string
+  accountName: string
+  currentYearActuals: number
+  currentYearBudget: number
+  priorYearActuals: number
+  priorYearBudget: number
+  variance?: number
+  yoyChange?: number
+}
+
+export interface AOPTemplateData {
+  currentYearActuals: AOPTableData
+  currentYearBudget: AOPTableData
+  priorYearActuals: AOPTableData
+  priorYearBudget: AOPTableData
+  fileName: string
+  uploadedAt: string
+  totalRows: number
+}
+
+// Validation Types
+export interface ValidationError {
+  type: 'warning' | 'error' | 'info'
+  message: string
+  field?: string
+  value?: any
+}
+
+export interface ValidationScores {
+  budgetAccuracy: number // 0-100
+  credibility: number // 0-100
+  feasibility: number // 0-100
+  overallScore: number // 0-100
+  warnings: ValidationError[]
+  errors: ValidationError[]
+  recommendations: string[]
 }
 
 export interface SupportingDocument {
@@ -356,6 +404,10 @@ export interface FormState {
   historicalData: FinancialDataRow[]
   budgetData: FinancialDataRow[]
   supportingDocuments: SupportingDocument[]
+  
+  // AOP Template Data
+  aopTemplateData?: AOPTemplateData
+  validationScores?: ValidationScores
   
   // Section 7: Appendix FAQs
   appendixFAQs: AppendixFAQ[]

@@ -5,6 +5,7 @@
 
 import { loadFramework, type PromptFramework } from './prompt-framework'
 import type { AnalysisRequest } from './ai-analysis'
+import { buildAOPFinancialDataSection } from './ai-analysis'
 
 export function buildDynamicPrompt(request: AnalysisRequest): string {
   const framework = loadFramework()
@@ -217,6 +218,8 @@ ${request.historicalData.length > 0 ? JSON.stringify(request.historicalData, nul
 
 BUDGET/FORECAST DATA (Uploaded):
 ${request.budgetData.length > 0 ? JSON.stringify(request.budgetData, null, 2) : 'No budget data uploaded'}
+
+${buildAOPFinancialDataSection(request.aopTemplateData, request.validationScores)}
 `
 }
 

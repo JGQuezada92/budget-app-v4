@@ -5,8 +5,11 @@ import { useDropzone } from 'react-dropzone'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
-import { Upload, FileText, CheckCircle, AlertCircle, Info, Download } from 'lucide-react'
+import { Upload, FileText, CheckCircle, AlertCircle, Info, Download, Loader2 } from 'lucide-react'
 import Papa from 'papaparse'
+import { parseAOPTemplate, validateAOPTemplate } from '@/lib/aop-parser'
+import { calculateValidationScores } from '@/lib/validation-patterns'
+import type { AOPTemplateData, ValidationScores } from '@/types/aop'
 
 interface Props {
   formData: any
@@ -17,23 +20,57 @@ export default function FileUploadsSection({ formData, setFormData }: Props) {
   const [aopTemplateFile, setAopTemplateFile] = useState<File | null>(null)
   const [supportingDocs, setSupportingDocs] = useState<File[]>([])
   const [parseError, setParseError] = useState<string | null>(null)
+  const [isParsing, setIsParsing] = useState(false)
+  const [aopTemplateData, setAopTemplateData] = useState<AOPTemplateData | null>(null)
+  const [validationScores, setValidationScores] = useState<ValidationScores | null>(null)
 
-  const onAopTemplateDrop = useCallback((acceptedFiles: File[]) => {
+  const onAopTemplateDrop = useCallback(async (acceptedFiles: File[]) => {
     if (acceptedFiles.length > 0) {
       const file = acceptedFiles[0]
       setAopTemplateFile(file)
       setParseError(null)
+      setIsParsing(true)
 
-      // Store the file for later processing
-      // The actual Excel parsing will happen server-side for the 4-table structure
-      setFormData({ 
-        ...formData, 
-        aopTemplateFile: file,
-        aopTemplateFileName: file.name,
-        aopTemplateUploaded: true
-      })
+      try {
+        // Parse the AOP template
+        const parsedData = await parseAOPTemplate(file)
+        
+        // Validate the parsed data
+        const validation = validateAOPTemplate(parsedData)
+        if (!validation.isValid) {
+          setParseError(`Validation failed: ${validation.errors.join(', ')}`)
+          setIsParsing(false)
+          return
+        }
 
-      console.log('AOP Template uploaded:', file.name)
+        // Calculate validation scores
+        const scores = calculateValidationScores(parsedData)
+        
+        // Store the parsed data and scores
+        setAopTemplateData(parsedData)
+        setValidationScores(scores)
+
+        // Update form data with parsed information
+        setFormData({ 
+          ...formData, 
+          aopTemplateFile: file,
+          aopTemplateFileName: file.name,
+          aopTemplateUploaded: true,
+          aopTemplateData: parsedData,
+          validationScores: scores
+        })
+
+        console.log('AOP Template parsed successfully:', {
+          fileName: file.name,
+          totalRows: parsedData.totalRows,
+          validationScore: scores.overallScore
+        })
+      } catch (error) {
+        console.error('Error parsing AOP template:', error)
+        setParseError(`Failed to parse AOP template: ${error instanceof Error ? error.message : 'Unknown error'}`)
+      } finally {
+        setIsParsing(false)
+      }
     }
   }, [formData, setFormData])
 
@@ -101,10 +138,31 @@ export default function FileUploadsSection({ formData, setFormData }: Props) {
             }`}
           >
             <input {...aopDropzone.getInputProps()} />
-            {aopTemplateFile ? (
-              <div className="flex items-center justify-center gap-2 text-green-600">
-                <CheckCircle className="h-5 w-5" />
-                <span className="font-medium">{aopTemplateFile.name}</span>
+            {isParsing ? (
+              <div className="flex items-center justify-center gap-2 text-blue-600">
+                <Loader2 className="h-5 w-5 animate-spin" />
+                <span className="font-medium">Parsing AOP template...</span>
+              </div>
+            ) : aopTemplateFile ? (
+              <div className="space-y-2">
+                <div className="flex items-center justify-center gap-2 text-green-600">
+                  <CheckCircle className="h-5 w-5" />
+                  <span className="font-medium">{aopTemplateFile.name}</span>
+                </div>
+                {validationScores && (
+                  <div className="text-sm text-gray-600">
+                    <div className="flex justify-center gap-4">
+                      <span>Overall Score: <strong>{validationScores.overallScore}/100</strong></span>
+                      <span>Budget Accuracy: <strong>{validationScores.budgetAccuracy}/100</strong></span>
+                      <span>Credibility: <strong>{validationScores.credibility}/100</strong></span>
+                    </div>
+                    {validationScores.warnings.length > 0 && (
+                      <div className="mt-2 text-amber-600">
+                        <strong>{validationScores.warnings.length}</strong> warnings, <strong>{validationScores.errors.length}</strong> errors
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             ) : (
               <div>
@@ -146,6 +204,73 @@ export default function FileUploadsSection({ formData, setFormData }: Props) {
             <Download className="h-4 w-4 mr-2" />
             Download Empty Template
           </Button>
+
+          {/* AOP Data Summary */}
+          {aopTemplateData && validationScores && (
+            <div className="mt-4 space-y-3">
+              <div className="border-t pt-4">
+                <h4 className="font-medium text-sm text-gray-700 mb-2">Parsed AOP Data Summary</h4>
+                <div className="grid grid-cols-2 gap-4 text-sm">
+                  <div>
+                    <span className="text-gray-500">Total Rows:</span>
+                    <span className="ml-2 font-medium">{aopTemplateData.totalRows}</span>
+                  </div>
+                  <div>
+                    <span className="text-gray-500">Tables:</span>
+                    <span className="ml-2 font-medium">4</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Validation Details */}
+              <div className="border-t pt-4">
+                <h4 className="font-medium text-sm text-gray-700 mb-2">Validation Results</h4>
+                <div className="space-y-2">
+                  {validationScores.warnings.length > 0 && (
+                    <div>
+                      <p className="text-sm text-amber-600 font-medium">Warnings ({validationScores.warnings.length}):</p>
+                      <ul className="text-xs text-amber-600 ml-4 space-y-1">
+                        {validationScores.warnings.slice(0, 3).map((warning, idx) => (
+                          <li key={idx}>• {warning.message}</li>
+                        ))}
+                        {validationScores.warnings.length > 3 && (
+                          <li>• ... and {validationScores.warnings.length - 3} more</li>
+                        )}
+                      </ul>
+                    </div>
+                  )}
+                  
+                  {validationScores.errors.length > 0 && (
+                    <div>
+                      <p className="text-sm text-red-600 font-medium">Errors ({validationScores.errors.length}):</p>
+                      <ul className="text-xs text-red-600 ml-4 space-y-1">
+                        {validationScores.errors.slice(0, 3).map((error, idx) => (
+                          <li key={idx}>• {error.message}</li>
+                        ))}
+                        {validationScores.errors.length > 3 && (
+                          <li>• ... and {validationScores.errors.length - 3} more</li>
+                        )}
+                      </ul>
+                    </div>
+                  )}
+
+                  {validationScores.recommendations.length > 0 && (
+                    <div>
+                      <p className="text-sm text-blue-600 font-medium">Recommendations:</p>
+                      <ul className="text-xs text-blue-600 ml-4 space-y-1">
+                        {validationScores.recommendations.slice(0, 2).map((rec, idx) => (
+                          <li key={idx}>• {rec}</li>
+                        ))}
+                        {validationScores.recommendations.length > 2 && (
+                          <li>• ... and {validationScores.recommendations.length - 2} more</li>
+                        )}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
         </CardContent>
       </Card>
 

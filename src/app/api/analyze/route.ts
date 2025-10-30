@@ -1,10 +1,53 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { analyzeSubmission } from '@/lib/ai-analysis'
 import { supabase } from '@/lib/supabase'
+import type { AOPTemplateData, ValidationScores } from '@/types/aop'
+
+function calculateCompletionPercentage(formData: any, aopTemplateData?: AOPTemplateData): number {
+  let completed = 0
+  let total = 0
+
+  // Check form completion
+  const formFields = [
+    'departmentName', 'fiscalYear', 'teamDescription', 'responsibilities', 
+    'departmentHead', 'aiStrategyOverview'
+  ]
+  
+  formFields.forEach(field => {
+    total++
+    if (formData?.[field] && formData[field].toString().trim() !== '') {
+      completed++
+    }
+  })
+
+  // Check metrics
+  total++
+  if (formData?.businessMetrics && formData.businessMetrics.length > 0) {
+    completed++
+  }
+
+  // Check initiatives
+  total++
+  if (formData?.initiatives && formData.initiatives.length > 0) {
+    completed++
+  }
+
+  // Check AOP template data
+  total++
+  if (aopTemplateData && aopTemplateData.totalRows > 0) {
+    completed++
+  }
+
+  return Math.round((completed / total) * 100)
+}
 
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json()
+    
+    // Extract AOP template data and validation scores
+    const aopTemplateData: AOPTemplateData | undefined = body.aopTemplateData
+    const validationScores: ValidationScores | undefined = body.validationScores
     
     // First, save the submission to the database
     const { data: submission, error: submissionError } = await supabase
@@ -18,7 +61,7 @@ export async function POST(request: NextRequest) {
         ai_strategy_overview: body.aopFormData?.aiStrategyOverview || null,
         form_data: body.aopFormData || {},
         status: 'draft',
-        completion_percentage: 0
+        completion_percentage: calculateCompletionPercentage(body.aopFormData, aopTemplateData)
       })
       .select()
       .single()
@@ -33,6 +76,68 @@ export async function POST(request: NextRequest) {
 
     console.log('✅ Submission saved to database:', submission.id)
     
+    // Save AOP template data if provided
+    let aopTemplateDataId = null
+    if (aopTemplateData) {
+      const { data: aopData, error: aopError } = await supabase
+        .from('aop_template_data')
+        .insert({
+          submission_id: submission.id,
+          current_year_actuals: aopTemplateData.currentYearActuals,
+          current_year_budget: aopTemplateData.currentYearBudget,
+          prior_year_actuals: aopTemplateData.priorYearActuals,
+          prior_year_budget: aopTemplateData.priorYearBudget,
+          file_name: aopTemplateData.fileName,
+          total_rows: aopTemplateData.totalRows
+        })
+        .select()
+        .single()
+
+      if (aopError) {
+        console.error('AOP template data save error:', aopError)
+      } else {
+        aopTemplateDataId = aopData.id
+        console.log('✅ AOP template data saved to database:', aopData.id)
+      }
+    }
+
+    // Save validation results if provided
+    let validationResultsId = null
+    if (validationScores) {
+      const { data: validationData, error: validationError } = await supabase
+        .from('validation_results')
+        .insert({
+          submission_id: submission.id,
+          budget_accuracy: validationScores.budgetAccuracy,
+          credibility: validationScores.credibility,
+          feasibility: validationScores.feasibility,
+          overall_score: validationScores.overallScore,
+          warnings: validationScores.warnings,
+          errors: validationScores.errors,
+          recommendations: validationScores.recommendations
+        })
+        .select()
+        .single()
+
+      if (validationError) {
+        console.error('Validation results save error:', validationError)
+      } else {
+        validationResultsId = validationData.id
+        console.log('✅ Validation results saved to database:', validationData.id)
+      }
+    }
+
+    // Update submission with linked IDs
+    if (aopTemplateDataId || validationResultsId) {
+      await supabase
+        .from('aop_submissions')
+        .update({
+          aop_template_data_id: aopTemplateDataId,
+          validation_results_id: validationResultsId
+        })
+        .eq('id', submission.id)
+    }
+    
     // Then run the AI analysis
     const analysis = await analyzeSubmission({
       departmentName: body.departmentName,
@@ -40,7 +145,9 @@ export async function POST(request: NextRequest) {
       historicalData: body.historicalData || [],
       budgetData: body.budgetData || [],
       aopFormData: body.aopFormData,
-      supportingDocs: body.supportingDocs
+      supportingDocs: body.supportingDocs,
+      aopTemplateData,
+      validationScores
     })
 
     // Save the analysis results to the database

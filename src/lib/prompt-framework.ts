@@ -316,6 +316,10 @@ export function loadFramework(): PromptFramework {
  */
 export function saveFramework(framework: PromptFramework): void {
   try {
+    if (typeof window === 'undefined') {
+      // Server environment: skip persistence
+      return
+    }
     localStorage.setItem('aiAnalysisFramework', JSON.stringify(framework))
     console.log('✅ Framework saved successfully')
   } catch (error) {
@@ -328,7 +332,9 @@ export function saveFramework(framework: PromptFramework): void {
  * Reset to default framework
  */
 export function resetFramework(): PromptFramework {
-  localStorage.removeItem('aiAnalysisFramework')
+  if (typeof window !== 'undefined') {
+    localStorage.removeItem('aiAnalysisFramework')
+  }
   return DEFAULT_FRAMEWORK
 }
 

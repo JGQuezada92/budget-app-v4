@@ -58,7 +58,7 @@ When setting up the project for the first time:
 - [ ] Navigate to the project directory: `C:\Cursor Automations\budget-app-v2-main`
 - [ ] Run one of the startup scripts OR manually run `npm install`
 - [ ] Configure environment variables (see `.env.local` section below)
-- [ ] Set up Supabase database (see `schema.sql`)
+- [ ] Set up Supabase database (see `CLEAN_SUPABASE_SCHEMA.sql`)
 - [ ] Access the app at http://localhost:3000
 
 ---
@@ -133,7 +133,7 @@ budget-app-v2-main/
 ## Additional Resources
 
 - Full documentation: See `README.md`
-- Database schema: See `schema.sql`
+- Database schema: See `CLEAN_SUPABASE_SCHEMA.sql`
 - Sample data: See `sample-data/` directory
 - Next.js documentation: https://nextjs.org/docs
 

@@ -256,3 +256,5 @@ function generateRecommendations(budgetAccuracy: number, credibility: number, fe
     recommendations.push('Budget submission shows strong data quality and realistic assumptions')
   }
 }
+
+

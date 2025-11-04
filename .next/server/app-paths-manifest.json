@@ -1,0 +1,10 @@
+{
+  "/ai-analyst/page": "app/ai-analyst/page.js",
+  "/api/analyze/route": "app/api/analyze/route.js",
+  "/api/framework-chat/route": "app/api/framework-chat/route.js",
+  "/dashboard/page": "app/dashboard/page.js",
+  "/favicon.ico/route": "app/favicon.ico/route.js",
+  "/review/page": "app/review/page.js",
+  "/settings/page": "app/settings/page.js",
+  "/submission/page": "app/submission/page.js"
+}

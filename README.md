@@ -138,7 +138,7 @@ The application provides intelligent analysis through Anthropic Claude:
 
 4. **Set up database**
    - Create a new Supabase project
-   - Run the SQL schema from `schema.sql` in your Supabase SQL editor
+   - Run the SQL schema from `CLEAN_SUPABASE_SCHEMA.sql` in your Supabase SQL editor
    - This creates all necessary tables for the application
 
 5. **Start development server**

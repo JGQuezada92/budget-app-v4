@@ -16,6 +16,7 @@ import { RoleSwitcher } from '@/components/RoleSwitcher'
 import { getUserRole, getUserDepartment, isAdmin } from '@/lib/auth-utils'
 import AIAnalysisDebug from '@/components/debug/AIAnalysisDebug'
 import { AppLayout } from '@/components/layout/AppLayout'
+import { fetchSubmissions, deleteSubmission, fetchAnalysisResults } from '@/lib/supabase-client'
 
 export default function DashboardPage() {
   const [submissions, setSubmissions] = useState<any[]>([])
@@ -28,19 +29,20 @@ export default function DashboardPage() {
   const [userDepartment, setUserDepartment] = useState('')
 
   const handleEditSubmission = (submissionId: string) => {
-    const submission = submissions.find(s => s.id === submissionId)
-    if (submission) {
-      localStorage.setItem('editingSubmission', JSON.stringify(submission))
-      window.location.href = '/submission?edit=true'
-    }
+    // Redirect to submission page with ID
+    window.location.href = `/submission?edit=true&id=${submissionId}`
   }
 
-  const handleDeleteSubmission = (submissionId: string) => {
+  const handleDeleteSubmission = async (submissionId: string) => {
     if (confirm('Are you sure you want to delete this submission?')) {
-      const updatedSubmissions = submissions.filter(s => s.id !== submissionId)
-      setSubmissions(updatedSubmissions)
-      setFilteredSubmissions(updatedSubmissions)
-      localStorage.setItem('userSubmissions', JSON.stringify(updatedSubmissions))
+      try {
+        await deleteSubmission(submissionId)
+        // Reload submissions from Supabase
+        await loadDashboardData()
+      } catch (error) {
+        console.error('Error deleting submission:', error)
+        alert('Error deleting submission. Please try again.')
+      }
     }
   }
 
@@ -72,79 +74,117 @@ export default function DashboardPage() {
 
   const loadDashboardData = async () => {
     try {
-      const storedSubmissions = localStorage.getItem('userSubmissions')
-      if (storedSubmissions) {
-        const allSubmissions = JSON.parse(storedSubmissions)
-        
-        setSubmissions(allSubmissions)
-        console.log('Loaded submissions:', allSubmissions)
-        console.log('User role:', userRole)
-        console.log('User department:', userDepartment)
-      } else {
-        setSubmissions([])
-        setFilteredSubmissions([])
-      }
+      setLoading(true)
+      
+      // Fetch submissions from Supabase
+      const allSubmissions = await fetchSubmissions()
+      console.log('✅ Loaded submissions from Supabase:', allSubmissions)
+      
+      // Transform Supabase data to match component expectations
+      const transformedSubmissions = allSubmissions.map((s: any) => ({
+        id: s.id,
+        departmentName: s.department_name,
+        fiscalYear: s.fiscal_year,
+        status: s.status,
+        submittedAt: s.submitted_at,
+        totalBudget: s.form_data?.budgetData?.reduce((sum: number, item: any) => 
+          sum + (parseFloat(item.amount) || 0), 0) || 0,
+        formData: s.form_data,
+        aiReadinessScore: s.ai_readiness_score,
+        confidenceScore: s.confidence_score,
+        completionPercentage: s.completion_percentage
+      }))
+      
+      setSubmissions(transformedSubmissions)
+      console.log('User role:', userRole)
+      console.log('User department:', userDepartment)
 
-      const storedAnalysis = localStorage.getItem('latestAnalysis')
-      if (storedAnalysis) {
-        const parsedData = JSON.parse(storedAnalysis)
-        console.log('Loading real AI analysis:', parsedData)
-        
-        // Check if it's new format (with request and result) or old format (just result)
-        if (parsedData.result && parsedData.request) {
-          // New format
-          setAnalysis(parsedData.result)
-          setAnalysisRequest(parsedData.request)
+      // Load latest analysis from the most recent submission
+      if (transformedSubmissions.length > 0) {
+        // Get the most recent submitted submission
+        const recentSubmission = transformedSubmissions
+          .filter((s: any) => s.status === 'submitted')
+          .sort((a: any, b: any) => 
+            new Date(b.submittedAt || 0).getTime() - new Date(a.submittedAt || 0).getTime()
+          )[0]
+
+        if (recentSubmission) {
+          try {
+            const analysisData = await fetchAnalysisResults(recentSubmission.id)
+            if (analysisData) {
+              setAnalysis({
+                summary: analysisData.summary || '',
+                insights: analysisData.insights || [],
+                recommendations: analysisData.recommendations || [],
+                risks: analysisData.risks || [],
+                opportunities: analysisData.opportunities || [],
+                kpiSuggestions: analysisData.kpi_suggestions || [],
+                aiReadinessScore: analysisData.ai_readiness_score || 0,
+                confidenceScore: analysisData.confidence_score || 0
+              })
+              console.log('✅ Loaded analysis from Supabase')
+            } else {
+              setFallbackAnalysis()
+            }
+          } catch (error) {
+            console.error('Error loading analysis:', error)
+            setFallbackAnalysis()
+          }
         } else {
-          // Old format - just the result
-          setAnalysis(parsedData)
-          setAnalysisRequest(null)
+          setFallbackAnalysis()
         }
       } else {
-        // Fallback mock data
-        setAnalysis({
-          summary: 'No recent analysis available. Submit a budget request with financial data to get AI-powered insights.',
-          insights: [
-            {
-              title: 'No Recent Analysis',
-              description: 'Submit a budget request with financial data to get AI-powered insights.'
-            }
-          ],
-          recommendations: [
-            {
-              title: 'Upload Financial Data',
-              description: 'Include historical and budget data for comprehensive analysis.'
-            }
-          ],
-          risks: [
-            {
-              title: 'Missing Data',
-              description: 'Without financial data, analysis capabilities are limited.'
-            }
-          ],
-          opportunities: [
-            {
-              title: 'Get Started',
-              description: 'Create your first budget submission to unlock AI insights.'
-            }
-          ],
-          kpiSuggestions: [],
-          aiReadinessScore: 0,
-          confidenceScore: 0
-        })
+        setFallbackAnalysis()
       }
 
       setLoading(false)
     } catch (error) {
       console.error('Error loading dashboard data:', error)
       setLoading(false)
+      // On error, show empty state
+      setSubmissions([])
+      setFilteredSubmissions([])
+      setFallbackAnalysis()
     }
+  }
+
+  const setFallbackAnalysis = () => {
+    setAnalysis({
+      summary: 'No recent analysis available. Submit a budget request with financial data to get AI-powered insights.',
+      insights: [
+        {
+          title: 'No Recent Analysis',
+          description: 'Submit a budget request with financial data to get AI-powered insights.'
+        }
+      ],
+      recommendations: [
+        {
+          title: 'Upload Financial Data',
+          description: 'Include historical and budget data for comprehensive analysis.'
+        }
+      ],
+      risks: [
+        {
+          title: 'Missing Data',
+          description: 'Without financial data, analysis capabilities are limited.'
+        }
+      ],
+      opportunities: [
+        {
+          title: 'Get Started',
+          description: 'Create your first budget submission to unlock AI insights.'
+        }
+      ],
+      kpiSuggestions: [],
+      aiReadinessScore: 0,
+      confidenceScore: 0
+    })
   }
 
   // Calculate stats
   const totalSubmissions = submissions.length
   const pendingReviews = submissions.filter(s => s.status === 'submitted').length
-  const completed = submissions.filter(s => s.status === 'approved' || s.status === 'completed').length
+  const completed = submissions.filter(s => s.status === 'approved' || s.status === 'rejected').length
   const avgAIReadiness = submissions.length > 0 
     ? Math.round(submissions.reduce((sum, s) => sum + (s.aiReadinessScore || 0), 0) / submissions.length)
     : 0

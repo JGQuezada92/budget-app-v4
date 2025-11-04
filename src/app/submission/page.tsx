@@ -25,6 +25,7 @@ import { AppLayout } from '@/components/layout/AppLayout'
 // Import validation functions
 import { validateCompleteSubmission, validateSection, type ValidationResult } from '@/lib/form-validation'
 import { getUserDepartment, isAdmin } from '@/lib/auth-utils'
+import { createSubmission, updateSubmission, fetchSubmission } from '@/lib/supabase-client'
 
 export default function SubmissionPage() {
   const [activeTab, setActiveTab] = useState('introduction')
@@ -37,6 +38,8 @@ export default function SubmissionPage() {
   const [previewPrompt, setPreviewPrompt] = useState<string | null>(null)
   const [isLoadingPreview, setIsLoadingPreview] = useState(false)
   const [showPreviewDialog, setShowPreviewDialog] = useState(false)
+  const [isLoading, setIsLoading] = useState(true)
+  const [isMounted, setIsMounted] = useState(false)
   const [formData, setFormData] = useState({
     // Section 1: Introduction
     departmentName: '',
@@ -94,31 +97,60 @@ export default function SubmissionPage() {
     appendixFAQs: []
   })
 
-  // Check for edit mode on component mount
+  // Mark component as mounted (client-side only)
   useEffect(() => {
-    const urlParams = new URLSearchParams(window.location.search)
-    const isEdit = urlParams.get('edit') === 'true'
-    
-    if (isEdit) {
-      const editingSubmission = localStorage.getItem('editingSubmission')
-      if (editingSubmission) {
-        const submission = JSON.parse(editingSubmission)
-        setIsEditMode(true)
-        setEditingSubmissionId(submission.id)
-        setFormData(submission.formData)
-        console.log('Loading submission for edit:', submission)
-      }
-    } else {
-      // Pre-fill department for new submissions (user role only)
-      if (!isAdmin()) {
-        const userDept = getUserDepartment()
-        setFormData(prev => ({
-          ...prev,
-          departmentName: userDept
-        }))
-      }
-    }
+    setIsMounted(true)
   }, [])
+
+  // Check for edit mode on component mount (client-side only)
+  useEffect(() => {
+    if (!isMounted) return
+    
+    const loadSubmission = async () => {
+      setIsLoading(true)
+      
+      const urlParams = new URLSearchParams(window.location.search)
+      const isEdit = urlParams.get('edit') === 'true'
+      const submissionId = urlParams.get('id')
+      
+      if (isEdit && submissionId) {
+        try {
+          setIsEditMode(true)
+          setEditingSubmissionId(submissionId)
+          
+          // Load from Supabase
+          const submission = await fetchSubmission(submissionId)
+          if (submission) {
+            setFormData(submission.form_data || {})
+            console.log('✅ Loaded submission from Supabase:', submission)
+          } else {
+            console.error('Submission not found')
+            alert('Submission not found. Redirecting to dashboard.')
+            window.location.href = '/dashboard'
+            return
+          }
+        } catch (error) {
+          console.error('Error loading submission:', error)
+          alert('Error loading submission. Please try again.')
+          window.location.href = '/dashboard'
+          return
+        }
+      } else {
+        // Pre-fill department for new submissions (user role only)
+        if (!isAdmin()) {
+          const userDept = getUserDepartment()
+          setFormData(prev => ({
+            ...prev,
+            departmentName: userDept
+          }))
+        }
+      }
+      
+      setIsLoading(false)
+    }
+    
+    loadSubmission()
+  }, [isMounted])
 
   // Validate sections when formData changes
   useEffect(() => {
@@ -132,18 +164,76 @@ export default function SubmissionPage() {
     setValidationResults(newValidationResults)
   }, [formData])
 
+  const calculateCompletionPercentage = (formData: any): number => {
+    let completed = 0
+    let total = 7 // 7 sections in FY27
+    
+    // Section 1: Introduction
+    if (formData.departmentName && formData.aiStrategyOverview) completed++
+    // Section 2: Metrics
+    if (formData.aiPerformanceMetrics && formData.aiPerformanceMetrics.length >= 2) completed++
+    // Section 3: Prior Year
+    if (formData.aiToolsPiloted && formData.performanceAnalysis) completed++
+    // Section 4: Initiatives
+    if (formData.initiatives && formData.initiatives.length > 0) completed++
+    // Section 5: Resources
+    if (formData.aiEnabledWorkforce && formData.aiEnabledWorkforce.tasksAugmentedByAI) completed++
+    // Section 6: Files
+    if (formData.historicalData || formData.budgetData) completed++
+    // Section 7: FAQs
+    if (formData.appendixFAQs && formData.appendixFAQs.filter((f: any) => f.answer).length > 0) completed++
+    
+    return Math.round((completed / total) * 100)
+  }
+
   const handleSaveDraft = async () => {
     if (isSaving) return
     
     try {
       setIsSaving(true)
-      console.log('Saving draft...', formData)
-      // TODO: Save to database as draft
-      await new Promise(resolve => setTimeout(resolve, 1000)) // Simulate API call
+      console.log('Saving draft to Supabase...', formData)
+      
+      if (!formData.departmentName || !formData.fiscalYear) {
+        alert('Please fill in at least Department Name and Fiscal Year before saving.')
+        return
+      }
+      
+      const completionPercentage = calculateCompletionPercentage(formData)
+      
+      if (isEditMode && editingSubmissionId) {
+        // Update existing submission
+        await updateSubmission(editingSubmissionId, {
+          departmentName: formData.departmentName,
+          fiscalYear: formData.fiscalYear,
+          status: 'draft',
+          formData: formData,
+          completionPercentage: completionPercentage,
+          departmentHead: formData.departmentHead,
+          teamDescription: formData.teamDescription,
+          responsibilities: formData.responsibilities,
+          teamTenets: formData.teamTenets,
+          teamCount: formData.teamCount,
+          aiStrategyOverview: formData.aiStrategyOverview
+        })
+        console.log('✅ Draft updated in Supabase')
+      } else {
+        // Create new submission
+        const submission = await createSubmission({
+          departmentName: formData.departmentName,
+          fiscalYear: formData.fiscalYear,
+          status: 'draft',
+          formData: formData,
+          completionPercentage: completionPercentage
+        })
+        setIsEditMode(true)
+        setEditingSubmissionId(submission.id)
+        console.log('✅ Draft created in Supabase:', submission.id)
+      }
+      
       alert('Draft saved successfully!')
-    } catch (error) {
+    } catch (error: any) {
       console.error('Error saving draft:', error)
-      alert('Error saving draft. Please try again.')
+      alert('Error saving draft: ' + (error.message || 'Please try again.'))
     } finally {
       setIsSaving(false)
     }
@@ -219,6 +309,41 @@ export default function SubmissionPage() {
         // DON'T return - fall through to submission code below
       }
 
+      // Calculate completion percentage
+      const completionPercentage = calculateCompletionPercentage(formData)
+      
+      // Save or update submission in Supabase first
+      let submissionId = editingSubmissionId
+      
+      if (isEditMode && editingSubmissionId) {
+        // Update existing submission
+        await updateSubmission(editingSubmissionId, {
+          departmentName: formData.departmentName,
+          fiscalYear: formData.fiscalYear,
+          status: 'submitted',
+          formData: formData,
+          completionPercentage: completionPercentage,
+          departmentHead: formData.departmentHead,
+          teamDescription: formData.teamDescription,
+          responsibilities: formData.responsibilities,
+          teamTenets: formData.teamTenets,
+          teamCount: formData.teamCount,
+          aiStrategyOverview: formData.aiStrategyOverview
+        })
+        console.log('✅ Submission updated in Supabase')
+      } else {
+        // Create new submission
+        const submission = await createSubmission({
+          departmentName: formData.departmentName,
+          fiscalYear: formData.fiscalYear,
+          status: 'submitted',
+          formData: formData,
+          completionPercentage: completionPercentage
+        })
+        submissionId = submission.id
+        console.log('✅ Submission created in Supabase:', submissionId)
+      }
+
       // Trigger AI analysis - Always run if basic info is present
       console.log('Triggering AI analysis...')
       try {
@@ -233,73 +358,26 @@ export default function SubmissionPage() {
             historicalData: formData.historicalData || [],
             budgetData: formData.budgetData || [],
             aopFormData: formData,
-            supportingDocs: formData.supportingDocuments || []
+            supportingDocs: formData.supportingDocuments || [],
+            submissionId: submissionId // Pass the submission ID so analyze route can update it
           })
         })
 
         if (response.ok) {
           const analysis = await response.json()
           console.log('✅ AI Analysis completed:', analysis)
-          // Store analysis results and request data for dashboard display
-          localStorage.setItem('latestAnalysis', JSON.stringify({
-            result: analysis,
-            request: {
-              departmentName: formData.departmentName,
-              fiscalYear: formData.fiscalYear,
-              historicalData: formData.historicalData || [],
-              budgetData: formData.budgetData || [],
-              aopFormData: formData
-            }
-          }))
-          console.log('✅ Analysis saved to localStorage')
+          // Analysis is already saved to Supabase by the analyze route
         } else {
           const errorText = await response.text()
           console.error('❌ AI analysis failed:', response.status, errorText)
-          alert('AI analysis failed. Submission saved but no insights generated.')
+          // Don't block submission if AI fails
         }
-      } catch (aiError) {
+      } catch (aiError: any) {
         console.error('❌ AI analysis error:', aiError)
-        alert('AI analysis error: ' + aiError.message + '. Submission saved but no insights generated.')
-        // Continue with submission even if AI fails
-      }
-
-      // Save submission to localStorage (in production, this would be to Supabase)
-      const submissionData = {
-        id: isEditMode ? editingSubmissionId : Date.now().toString(),
-        departmentName: formData.departmentName,
-        fiscalYear: formData.fiscalYear,
-        status: 'submitted',
-        submittedAt: isEditMode ? 
-          JSON.parse(localStorage.getItem('userSubmissions') || '[]')
-            .find((s: any) => s.id === editingSubmissionId)?.submittedAt || new Date().toISOString()
-          : new Date().toISOString(),
-        totalBudget: formData.budgetData.length > 0 ? 
-          formData.budgetData.reduce((sum: number, item: any) => sum + (parseFloat(item.amount) || 0), 0) : 0,
-        formData: formData
-      }
-
-      // Get existing submissions and update or add
-      const existingSubmissions = JSON.parse(localStorage.getItem('userSubmissions') || '[]')
-      let updatedSubmissions
-      
-      if (isEditMode) {
-        // Update existing submission
-        updatedSubmissions = existingSubmissions.map((s: any) => 
-          s.id === editingSubmissionId ? submissionData : s
-        )
-      } else {
-        // Add new submission
-        updatedSubmissions = [...existingSubmissions, submissionData]
+        // Don't block submission if AI fails
       }
       
-      localStorage.setItem('userSubmissions', JSON.stringify(updatedSubmissions))
-      
-      // Clear edit mode data
-      if (isEditMode) {
-        localStorage.removeItem('editingSubmission')
-      }
-      
-      console.log('Submission saved:', submissionData)
+      console.log('✅ Submission saved to Supabase')
       
       alert('Submission successful! Your budget request has been submitted for review.')
       
@@ -311,6 +389,20 @@ export default function SubmissionPage() {
     } finally {
       setIsSubmitting(false)
     }
+  }
+
+  // Show loading state while component mounts or fetching submission data
+  if (!isMounted || isLoading) {
+    return (
+      <AppLayout>
+        <div className="min-h-screen bg-white flex items-center justify-center">
+          <div className="text-center">
+            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-gray-300 mx-auto mb-4"></div>
+            <p className="text-gray-600">Loading submission...</p>
+          </div>
+        </div>
+      </AppLayout>
+    )
   }
 
   return (
